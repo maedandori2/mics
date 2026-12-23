@@ -8,12 +8,18 @@ automatic update. A candidate is not a production release.
 
 ## Build requirements
 
-Use the registered and approved non-signing self-hosted Windows runner
-HONSYA172. Do not connect an untrusted public-repository PR to the company
-runner. Verify is manual, restricted to the repository owner and trusted
-branch name. Install Visual Studio C++ Build Tools + Windows SDK x86/x64,
-Node 22 and the pinned Rust host toolchain (nightly-2026-12-22, rust-src
-component) under the runner's own account. No Rust or Node installation is
+The default runner mode remains the registered and approved non-signing
+self-hosted Windows runner HONSYA172. Do not connect an untrusted public-
+repository PR to the company runner. Verify is manual, restricted to the
+repository owner and trusted development branch. On 2026-12-23 the owner
+explicitly approved GitHub-hosted Windows Verify for this repository only.
+Select runner_mode=hosted to run on the disposable windows-2025 x64 image.
+It provisions Node 22 and the pinned Rust nightly-2026-12-22 with rust-src;
+self-hosted mode does not install toolchains and requires preprovisioned
+Visual Studio C++ Build Tools + Windows SDK x86/x64, Node 22 and pinned
+Rust/rust-src under the runner's own account. Both modes verify actual C++
+tools and SDK libraries. There is no automatic fallback. Hosted Windows
+Verify is a modern Windows VM, not an actual Windows 7 SP1 runtime test. No Rust or Node installation is
 required on the target. Rust documents i686-win7-windows-msvc and
 x86_64-win7-windows-msvc as Tier 3:
 https://doc.rust-lang.org/rustc/platform-support/win7-windows-msvc.html

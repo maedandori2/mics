@@ -1,14 +1,32 @@
 # Native verification only. Do not run on a production Agent installation.
+param([ValidateSet("self-hosted","hosted")][string]$RunnerMode="self-hosted")
 $ErrorActionPreference='Stop'
 $toolchain='nightly-2026-12-22'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $root
 function Check-Exit($message){if($LASTEXITCODE -ne 0){throw $message}}
+# Defense in depth: provisioning may occur only on the explicitly selected disposable hosted VM.
+if($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or
+   $env:GITHUB_REPOSITORY -ne 'maedandori2/mics' -or $env:GITHUB_ACTOR -ne 'maedandori2' -or
+   $env:GITHUB_TRIGGERING_ACTOR -ne 'maedandori2' -or
+   $env:GITHUB_REF -ne 'refs/heads/feat/native-win7-persistent'){throw 'Manual trusted dispatch only'}
+if($RunnerMode -ne $env:MICS_RUNNER_MODE -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64'){
+  throw 'Runner mode or architecture mismatch'
+}
+if($RunnerMode -eq 'hosted'){
+  if($env:RUNNER_ENVIRONMENT -ne 'github-hosted'){throw 'Hosted mode requires a GitHub-hosted VM'}
+}else{
+  if($env:RUNNER_ENVIRONMENT -ne 'self-hosted' -or $env:RUNNER_NAME -ine 'HONSYA172'){throw 'Self-hosted mode requires HONSYA172'}
+}
 if(!(Test-Path Cargo.lock)){throw 'Committed Cargo.lock required'}
 if(!(Get-Command rustup.exe -ErrorAction SilentlyContinue)){
   $cargoBin=if($env:CARGO_HOME){Join-Path $env:CARGO_HOME 'bin'}else{Join-Path $env:USERPROFILE '.cargo\bin'}
   if(!(Test-Path (Join-Path $cargoBin 'rustup.exe'))){throw 'Provision the pinned Rust toolchain for the runner service; no signing runner fallback'}
   $env:PATH="$cargoBin;$env:PATH"
+}
+if($RunnerMode -eq 'hosted'){
+  rustup toolchain install $toolchain --profile minimal --component rust-src
+  Check-Exit 'Hosted pinned Rust/rust-src installation failed'
 }
 rustup run $toolchain rustc --version; Check-Exit 'Pinned Rust toolchain missing'
 $sysroot=rustup run $toolchain rustc --print sysroot; Check-Exit 'Cannot identify pinned Rust sysroot'
@@ -30,8 +48,23 @@ $dumpbin=Join-Path $msvc.FullName 'bin\Hostx64\x64\dumpbin.exe'
 foreach($tool in @($dumpbin,(Join-Path $msvc.FullName 'bin\Hostx64\x86\cl.exe'),(Join-Path $msvc.FullName 'bin\Hostx64\x64\cl.exe'))){
   if(!(Test-Path $tool)){throw 'Both x86 and x64 MSVC tools are required'}
 }
+$kitsRoot=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Windows Kits\10'
+$kitVersions=Get-ChildItem (Join-Path $kitsRoot 'Lib') -Directory -ErrorAction SilentlyContinue
+$kit=$kitVersions | Where-Object {
+  $lib=$_.FullName
+  $include=Join-Path $kitsRoot ('Include\'+$_.Name)
+  (Test-Path (Join-Path $lib 'um\x86\kernel32.lib')) -and
+  (Test-Path (Join-Path $lib 'um\x64\kernel32.lib')) -and
+  (Test-Path (Join-Path $lib 'ucrt\x86\libucrt.lib')) -and
+  (Test-Path (Join-Path $lib 'ucrt\x64\libucrt.lib')) -and
+  (Test-Path (Join-Path $include 'um\windows.h'))
+} | Sort-Object {[version]$_.Name} -Descending | Select-Object -First 1
+if(!$kit){throw 'Windows SDK x86/x64 headers or static CRT libraries missing'}
+Write-Host ("Verified MSVC tools "+$msvc.Name+" and Windows SDK "+$kit.Name)
 if(!(Get-Command node.exe -ErrorAction SilentlyContinue) -or !(Get-Command npm.cmd -ErrorAction SilentlyContinue)){throw 'Provision Node.js 22 and npm for local-web assets'}
-node --version; Check-Exit 'Node unavailable'
+$nodeMajor=node -p 'process.versions.node.split(".")[0]'; Check-Exit 'Node unavailable'
+if([string]$nodeMajor -ne '22'){throw 'Node 22 required'}
+node --version; Check-Exit 'Node unavailable' 
 Push-Location local-vue
 try{
   npm.cmd ci --no-audit --no-fund; Check-Exit 'npm ci failed; committed package-lock.json required'
@@ -113,4 +146,4 @@ foreach($spec in @(
   Get-FileHash (Join-Path $package 'mics-core.exe'),(Join-Path $package 'mics-settings.exe') -Algorithm SHA256 | Format-Table -AutoSize
   Compress-Archive -Path (Join-Path $package '*') -DestinationPath ($package+'.zip') -Force
 }
-Write-Host 'Candidate builds verified on the Windows runner. Real Windows 7 SP1 x86/x64 runtime verification still required.'
+Write-Host ("Candidate builds verified on Windows runner mode: "+$RunnerMode+". Real Windows 7 SP1 x86/x64 runtime verification still required.")

@@ -13,7 +13,17 @@ test('public repository cannot trigger a company runner from push, PR or fork',(
  assert.match(workflow,/github\.triggering_actor == 'maedandori2'/);
  assert.doesNotMatch(workflow,/github\.ref == 'refs\/heads\/main'/);
  assert.match(workflow,/github\.ref == 'refs\/heads\/feat\/native-win7-persistent'/);
- assert.match(workflow,/runs-on: \[self-hosted, Windows, X64, HONSYA172\]/);
+ assert.match(workflow,/default: self-hosted/);
+ assert.match(workflow,/type: choice/);
+ assert.match(workflow,/options:\n\s+- self-hosted\n\s+- hosted/);
+ assert.match(workflow,/fromJSON\(inputs\.runner_mode == 'hosted' && '"windows-2025"' \|\| '\["self-hosted","Windows","X64","HONSYA172"\]'/);
+ assert.match(workflow,/RUNNER_ENVIRONMENT -ne 'github-hosted'/);
+ assert.match(workflow,/RUNNER_ENVIRONMENT -ne 'self-hosted'/);
+ assert.match(workflow,/RUNNER_NAME -ine 'HONSYA172'/);
+ assert.match(workflow,/Unknown runner mode/);
+ assert.match(workflow,/if: inputs\.runner_mode == 'hosted'\n\s+uses: actions\/setup-node@[0-9a-f]{40}/);
+ assert.match(workflow,/package-manager-cache: false/);
+ assert.match(workflow,/-RunnerMode \$env:MICS_RUNNER_MODE/);
  assert.ok(workflow.indexOf('RUNNER_NAME')<workflow.indexOf('actions/checkout'));
  assert.match(workflow,/persist-credentials: false/);
  assert.doesNotMatch(workflow,/windows-latest|contents: write|action-gh-release|secrets\./);
@@ -48,4 +58,16 @@ test('remote update and legacy supervisor are absent from runnable core',()=>{
  assert.match(web,/"web_update_supported":false/);
  assert.match(core,/native_lifecycle::CoreRun::acquire/);
  assert.match(core,/Unknown command/);
+});
+
+test('only the disposable hosted VM may install pinned build tools',()=>{
+ assert.match(script,/param\(\[ValidateSet\("self-hosted","hosted"\)\]/);
+ assert.match(script,/Hosted mode requires a GitHub-hosted VM/);
+ assert.match(script,/Self-hosted mode requires HONSYA172/);
+ assert.match(script,/Runner mode or architecture mismatch/);
+ assert.match(script,/if\(\$RunnerMode -eq 'hosted'\)\{\n  rustup toolchain install \$toolchain --profile minimal --component rust-src/);
+ assert.match(script,/nightly-2026-12-22/);
+ assert.match(script,/Windows SDK x86\/x64 headers or static CRT libraries missing/);
+ assert.match(script,/Node 22 required/);
+ assert.doesNotMatch(script,/danger_accept_invalid_certs|--insecure/i);
 });
