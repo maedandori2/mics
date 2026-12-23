@@ -1,6 +1,15 @@
 name: Verify native Windows candidates (no release)
 on:
   workflow_dispatch:
+    inputs:
+      runner_mode:
+        description: 'Windows Verify runner (hosted requires explicit approval)'
+        required: true
+        type: choice
+        default: self-hosted
+        options:
+          - self-hosted
+          - hosted
 permissions:
   contents: read
 concurrency:
@@ -13,21 +22,40 @@ jobs:
       github.repository == 'maedandori2/mics' &&
       github.actor == 'maedandori2' &&
       github.triggering_actor == 'maedandori2' &&
-      github.ref == 'refs/heads/feat/native-win7-persistent'
-    runs-on: [self-hosted, Windows, X64, HONSYA172]
+      github.ref == 'refs/heads/feat/native-win7-persistent' &&
+      (inputs.runner_mode == 'hosted' || inputs.runner_mode == 'self-hosted')
+    # Explicit mode only; no automatic fallback between runner environments.
+    runs-on: ${{ fromJSON(inputs.runner_mode == 'hosted' && '"windows-2025"' || '["self-hosted","Windows","X64","HONSYA172"]') }}
+    env:
+      MICS_RUNNER_MODE: ${{ inputs.runner_mode }}
     timeout-minutes: 90
     steps:
       - name: Guard the runner and event
         shell: powershell
         run: |
-          if ($env:RUNNER_NAME -ine 'HONSYA172') { throw 'Expected approved HONSYA172, not a signing runner' }
-          if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') { throw 'Manual trusted dispatch only' }
+          if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or
+              $env:GITHUB_REPOSITORY -ne 'maedandori2/mics' -or
+              $env:GITHUB_ACTOR -ne 'maedandori2' -or
+              $env:GITHUB_TRIGGERING_ACTOR -ne 'maedandori2' -or
+              $env:GITHUB_REF -ne 'refs/heads/feat/native-win7-persistent') { throw 'Manual trusted dispatch only' }
+          if ($env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Expected Windows x64 host' }
+          if ($env:MICS_RUNNER_MODE -eq 'hosted') {
+            if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Expected explicitly approved GitHub-hosted Windows VM' }
+          } elseif ($env:MICS_RUNNER_MODE -eq 'self-hosted') {
+            if ($env:RUNNER_ENVIRONMENT -ne 'self-hosted' -or $env:RUNNER_NAME -ine 'HONSYA172') { throw 'Expected approved HONSYA172, not a signing runner' }
+          } else { throw 'Unknown runner mode' }
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Select Node 22 for the disposable hosted VM
+        if: inputs.runner_mode == 'hosted'
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
+        with:
+          node-version: '22'
+          package-manager-cache: false
       - name: Verify and build candidates
         shell: powershell
-        run: ./scripts/verify-native.ps1
+        run: ./scripts/verify-native.ps1 -RunnerMode $env:MICS_RUNNER_MODE
       - name: x86 verification candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
