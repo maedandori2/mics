@@ -1,0 +1,11 @@
+[mics]
+enabled=0
+agent_id=mics-backup-01
+host=127.0.0.1
+port=3050
+database=fixture.fdb
+user=READONLY
+coordinator_url=https://example.invalid/api/mics-failover
+interval_seconds=30
+; Native candidate defaults to persistent connection. Fresh is an explicit rollback setting.
+firebird_connection_mode=persistent
