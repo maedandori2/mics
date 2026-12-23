@@ -1,0 +1,135 @@
+name: Release verified native Windows prerelease
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Exact approved merge SHA on main'
+        required: true
+        type: string
+      verify_head_sha:
+        description: 'Exact successful Verify PR head SHA'
+        required: true
+        type: string
+      verify_run_id:
+        description: 'Successful hosted Verify workflow run ID'
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: native-mics-release
+  cancel-in-progress: false
+jobs:
+  gate:
+    if: >-
+      github.repository == 'maedandori2/mics' &&
+      github.actor == 'maedandori2' &&
+      github.triggering_actor == 'maedandori2' &&
+      github.ref == 'refs/heads/main' &&
+      github.sha == inputs.expected_sha
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      VERIFIED_HEAD: ${{ inputs.verify_head_sha }}
+      VERIFY_RUN: ${{ inputs.verify_run_id }}
+    outputs:
+      tree: ${{ steps.proof.outputs.tree }}
+    steps:
+      - name: Prove exact merged source and successful hosted Verify
+        id: proof
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Expected hosted Windows x64' }
+          if ($env:EXPECTED_SHA -notmatch '^[a-f0-9]{40}$' -or $env:VERIFIED_HEAD -notmatch '^[a-f0-9]{40}$' -or $env:VERIFY_RUN -notmatch '^[0-9]+$') { throw 'Invalid approval identifiers' }
+          $repo='maedandori2/mics'
+          function Get-Json([string]$path) {
+            $raw=& gh api $path
+            if($LASTEXITCODE -ne 0){throw "GitHub verification API failed: $path"}
+            return ($raw | Out-String | ConvertFrom-Json)
+          }
+          $main=Get-Json "repos/$repo/git/ref/heads/main"
+          if($main.object.sha -cne $env:EXPECTED_SHA){throw 'main advanced or SHA mismatch'}
+          $run=Get-Json "repos/$repo/actions/runs/$env:VERIFY_RUN"
+          if($run.head_sha -cne $env:VERIFIED_HEAD -or $run.head_branch -ne 'feat/native-win7-persistent' -or $run.head_repository.full_name -ne $repo -or $run.event -ne 'workflow_dispatch' -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or ($run.path -split '@')[0] -ne '.github/workflows/verify-native.yml' -or $run.actor.login -ne 'maedandori2' -or $run.triggering_actor.login -ne 'maedandori2'){throw 'Verify run does not prove approved exact head'}
+          $jobs=Get-Json "repos/$repo/actions/runs/$env:VERIFY_RUN/jobs?filter=latest&per_page=100"
+          $verified=@($jobs.jobs | Where-Object {$_.name -eq 'verify' -and $_.head_sha -eq $env:VERIFIED_HEAD -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' -and $_.labels -contains 'windows-2025' -and @($_.steps | Where-Object {$_.name -eq 'Verify and build candidates' -and $_.conclusion -eq 'success'}).Count -eq 1})
+          if($verified.Count -ne 1){throw 'Successful hosted candidate build job not proven'}
+          $pr=Get-Json "repos/$repo/pulls/1"
+          if($pr.merged -ne $true -or $pr.merge_commit_sha -cne $env:EXPECTED_SHA -or $pr.head.sha -cne $env:VERIFIED_HEAD -or $pr.head.repo.full_name -ne $repo -or $pr.head.ref -ne 'feat/native-win7-persistent' -or $pr.base.repo.full_name -ne $repo -or $pr.base.ref -ne 'main'){throw 'PR #1 merge does not match approved verified head'}
+          $merged=Get-Json "repos/$repo/git/commits/$env:EXPECTED_SHA"
+          $head=Get-Json "repos/$repo/git/commits/$env:VERIFIED_HEAD"
+          if(@($merged.parents.sha) -notcontains $env:VERIFIED_HEAD -or $merged.tree.sha -cne $head.tree.sha){throw 'Normal merge with identical verified tree required'}
+          if($merged.tree.sha -notmatch '^[a-f0-9]{40}$'){throw 'Invalid tree SHA'}
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT,('tree='+$merged.tree.sha+[Environment]::NewLine),(New-Object System.Text.UTF8Encoding($false)))
+          Write-Host ("Approved Verify run and merged source tree: "+$merged.tree.sha)
+  release:
+    needs: gate
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      MICS_RUNNER_MODE: hosted
+      MICS_RELEASE_SHA: ${{ inputs.expected_sha }}
+      VERIFIED_TREE: ${{ needs.gate.outputs.tree }}
+    steps:
+      - name: Guard exact hosted release environment
+        shell: powershell
+        run: |
+          if($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or $env:GITHUB_REPOSITORY -ne 'maedandori2/mics' -or $env:GITHUB_ACTOR -ne 'maedandori2' -or $env:GITHUB_TRIGGERING_ACTOR -ne 'maedandori2' -or $env:GITHUB_REF -ne 'refs/heads/main' -or $env:GITHUB_SHA -cne $env:MICS_RELEASE_SHA -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64'){throw 'Release environment mismatch'}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.expected_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Rebuild and verify integrated release source
+        shell: powershell
+        run: |
+          $actual=(git rev-parse HEAD).Trim()
+          if($LASTEXITCODE -ne 0 -or $actual -cne $env:MICS_RELEASE_SHA){throw 'Release checkout mismatch'}
+          $tree=(git rev-parse 'HEAD^{tree}').Trim()
+          if($LASTEXITCODE -ne 0 -or $tree -cne $env:VERIFIED_TREE){throw 'Release checkout tree mismatch'}
+          ./scripts/verify-native.ps1 -RunnerMode hosted -ReleaseMode
+      - name: Publish exact prerelease directly with two ZIPs and checksums
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $repo='maedandori2/mics'
+          $tag='native-v0.2.94'
+          $versionMatch=Select-String -Path Cargo.toml -Pattern '^version = "0\.2\.94"$' -Quiet
+          if(!$versionMatch){throw 'Release version mismatch'}
+          $mainRaw=& gh api "repos/$repo/git/ref/heads/main"
+          if($LASTEXITCODE -ne 0){throw 'Cannot recheck main'}
+          $main=$mainRaw | Out-String | ConvertFrom-Json
+          if($main.object.sha -cne $env:MICS_RELEASE_SHA){throw 'main changed before publication'}
+          foreach($file in @('MICS-native-win7-x86.zip','MICS-native-win7-x64.zip','SHA256SUMS.txt')){if(!(Test-Path -LiteralPath (Join-Path dist $file))){throw "Missing verified asset $file"}}
+          $refsRaw=& gh api "repos/$repo/git/matching-refs/tags/$tag"
+          if($LASTEXITCODE -ne 0){throw 'Cannot check existing tag'}
+          $refs=$refsRaw | Out-String | ConvertFrom-Json
+          if(@($refs | Where-Object {$_.ref -eq "refs/tags/$tag"}).Count -ne 0){throw 'Release tag already exists; no overwrite or retry'}
+          $releaseTags=& gh api "repos/$repo/releases?per_page=100" --paginate --jq '.[].tag_name'
+          if($LASTEXITCODE -ne 0){throw 'Cannot check existing releases'}
+          if(@($releaseTags) -contains $tag){throw 'Release already exists; no overwrite'}
+          # Atomic create fails if another process created the tag. No force push.
+          $tagRaw=& gh api --method POST "repos/$repo/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:MICS_RELEASE_SHA"
+          if($LASTEXITCODE -ne 0){throw 'Atomic tag creation failed; do not overwrite'}
+          $tagResult=$tagRaw | Out-String | ConvertFrom-Json
+          if($tagResult.ref -ne "refs/tags/$tag" -or $tagResult.object.sha -cne $env:MICS_RELEASE_SHA){throw 'Created tag identity mismatch'}
+          gh release create $tag 'dist/MICS-native-win7-x86.zip' 'dist/MICS-native-win7-x64.zip' 'dist/SHA256SUMS.txt' --repo $repo --verify-tag --prerelease --latest=false --title 'MICS Native v0.2.94 (verification candidate)' --notes 'GitHub-hosted Windows Verify and PE import checks passed. Physical Windows 7 SP1 x86/x64 and factory operation are not validated. Unsigned prerelease for controlled testing only; two EXEs, no Launcher, Tauri, WebView2 or automatic update. Keep the existing production installation intact. Verify SHA256SUMS.txt before testing.'
+          if($LASTEXITCODE -ne 0){throw 'Publication failed after atomic tag creation; inspect tag/draft manually, never overwrite'}
+          $releasedRaw=& gh release view $tag --repo $repo --json tagName,isPrerelease,isDraft,assets,url
+          if($LASTEXITCODE -ne 0){throw 'Publication confirmation failed'}
+          $released=$releasedRaw | Out-String | ConvertFrom-Json
+          if($released.tagName -ne $tag -or !$released.isPrerelease -or $released.isDraft -or (@($released.assets.name | Sort-Object) -join '|') -ne 'MICS-native-win7-x64.zip|MICS-native-win7-x86.zip|SHA256SUMS.txt'){throw 'Published release identity/assets mismatch'}
+          Write-Host ("Verified prerelease: "+$released.url)

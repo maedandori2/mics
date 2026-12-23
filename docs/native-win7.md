@@ -117,3 +117,27 @@ until successful x86/x64 linking, import audit and actual SP1 runtime tests.
 - Admin software-update status in Machine-Control may still show the legacy Launcher migration hint; no fake ACK, backend update, or new release publishing is performed. Standalone native readiness and agent data protocol are preserved; admin UI parity must be checked in a controlled trial.
 - Manual workflow is restricted to the owner and the named development branch; the default-branch workflow registration itself has no push/PR trigger, no release step and cannot run the default branch. Runner HONSYA172 must be registered and provisioned first.
 - Disposable Firebird 3.0.12 extraction test did not run: server configuration isolation could not guarantee a loopback-only listener; stopped it before database benchmark, verified no remaining listener. The real fixture stays ignored and factory metrics unmeasured. Do not remove this safety gate.
+
+## Verify and direct prerelease publication (2026-12-23)
+
+The owner approved direct prerelease publication only after successful
+Windows Verify and merge into main. Verify builds and inspects x86/x64 ZIPs,
+logs byte counts and SHA256, and no longer uploads Actions artifacts. A
+separate owner-only manual release workflow on the exact merged main SHA
+proves the successful hosted Verify run and its exact PR #1 head, the normal
+merge parent and identical tree. It rebuilds locked sources, reruns all
+verification/PE checks on the modern hosted Windows VM and publishes the
+native-v0.2.94 prerelease directly with two ZIP files and SHA256SUMS.txt.
+No existing tag or release is overwritten. A failed publish after atomic
+tag creation requires explicit inspection; no automatic retry/overwriting.
+The build script can run in release mode only via the official hosted
+main workflow with the exact approved SHA. Verify has read-only repository
+permissions; the release job's publishing step alone exposes its scoped
+write token to gh.
+
+Known CI failure 51333659475: Windows PowerShell 5.1 stripped nested quotes
+from the Node version JavaScript expression, yielding
+process.versions.node.split(.)[0]. Replaced it with parsing node --version
+using a quote-safe Node 22 version regex. Toolchain and x86/x64 SDK preflight
+had already passed in that run. Hosted validation is not physical Win7 SP1.
+Do not deploy to the factory or replace the stable agent on this evidence.

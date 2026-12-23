@@ -1,5 +1,5 @@
 # Native verification only. Do not run on a production Agent installation.
-param([ValidateSet("self-hosted","hosted")][string]$RunnerMode="self-hosted")
+param([ValidateSet("self-hosted","hosted")][string]$RunnerMode="self-hosted",[switch]$ReleaseMode)
 $ErrorActionPreference='Stop'
 $toolchain='nightly-2026-12-22'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -8,8 +8,14 @@ function Check-Exit($message){if($LASTEXITCODE -ne 0){throw $message}}
 # Defense in depth: provisioning may occur only on the explicitly selected disposable hosted VM.
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or
    $env:GITHUB_REPOSITORY -ne 'maedandori2/mics' -or $env:GITHUB_ACTOR -ne 'maedandori2' -or
-   $env:GITHUB_TRIGGERING_ACTOR -ne 'maedandori2' -or
-   $env:GITHUB_REF -ne 'refs/heads/feat/native-win7-persistent'){throw 'Manual trusted dispatch only'}
+   $env:GITHUB_TRIGGERING_ACTOR -ne 'maedandori2'){throw 'Manual trusted dispatch only'}
+if($ReleaseMode){
+  if($RunnerMode -ne 'hosted' -or $env:GITHUB_REF -ne 'refs/heads/main' -or
+     $env:GITHUB_WORKFLOW_REF -ne 'maedandori2/mics/.github/workflows/release-native.yml@refs/heads/main' -or
+     $env:MICS_RELEASE_SHA -notmatch '^[a-f0-9]{40}$' -or $env:GITHUB_SHA -cne $env:MICS_RELEASE_SHA){throw 'Release build requires official hosted main workflow and exact approved SHA'}
+  $checkedOut=(git rev-parse HEAD).Trim(); Check-Exit 'Cannot determine release checkout'
+  if($checkedOut -cne $env:MICS_RELEASE_SHA){throw 'Release checkout SHA mismatch'}
+}elseif($env:GITHUB_REF -ne 'refs/heads/feat/native-win7-persistent'){throw 'Verify requires the trusted development branch'}
 if($RunnerMode -ne $env:MICS_RUNNER_MODE -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64'){
   throw 'Runner mode or architecture mismatch'
 }
@@ -62,9 +68,11 @@ $kit=$kitVersions | Where-Object {
 if(!$kit){throw 'Windows SDK x86/x64 headers or static CRT libraries missing'}
 Write-Host ("Verified MSVC tools "+$msvc.Name+" and Windows SDK "+$kit.Name)
 if(!(Get-Command node.exe -ErrorAction SilentlyContinue) -or !(Get-Command npm.cmd -ErrorAction SilentlyContinue)){throw 'Provision Node.js 22 and npm for local-web assets'}
-$nodeMajor=node -p 'process.versions.node.split(".")[0]'; Check-Exit 'Node unavailable'
-if([string]$nodeMajor -ne '22'){throw 'Node 22 required'}
-node --version; Check-Exit 'Node unavailable' 
+# Windows PowerShell 5.1 strips nested quotes in native command arguments.
+# Parse actual version output; do not pass a JS expression via node -p.
+$nodeVersion=(node --version).Trim(); Check-Exit 'Node unavailable'
+if($nodeVersion -notmatch '^v22\.\d+\.\d+$'){throw 'Node 22 required'}
+Write-Host ("Node "+$nodeVersion)
 Push-Location local-vue
 try{
   npm.cmd ci --no-audit --no-fund; Check-Exit 'npm ci failed; committed package-lock.json required'
@@ -134,6 +142,7 @@ foreach($spec in @(
     if(!$subsystem.Success -or [int]$subsystem.Groups[1].Value -gt 6 -or ([int]$subsystem.Groups[1].Value -eq 6 -and [int]$subsystem.Groups[2].Value -gt 1)){throw "PE subsystem exceeds Windows 7: $name"}
     # Preliminary denylist; not a complete Win7 export allowlist or runtime test.
     $forbidden='(?i)\b(ProcessPrng|GetSystemTimePreciseAsFileTime|GetThreadDescription|SetThreadDescription|WaitOnAddress|WakeByAddressAll|WakeByAddressSingle|GetDpiForWindow|GetDpiForSystem|AdjustWindowRectExForDpi|GetSystemMetricsForDpi|CreateFile2|GetCurrentPackageId|GetCurrentPackageFullName|GetSystemTimeAdjustmentPrecise|GetOverlappedResultEx|DiscardVirtualMemory|VirtualAlloc2|IsWow64Process2|WebView2Loader\.dll|api-ms-win-crt-[\w-]+\.dll|ucrtbase\.dll|vcruntime\d+[_\w]*\.dll|msvcp\d+[_\w]*\.dll)\b'
+    Write-Host ("PE audit: "+$spec.arch+" "+$name+" machine="+$spec.machine+" subsystem="+$subsystem.Groups[1].Value+"."+$subsystem.Groups[2].Value)
     if($imports -match $forbidden){throw "Unsupported or externally required import in $name : $($Matches[0])"}
     $file=Join-Path dist ($spec.arch+'-'+$name+'-imports.txt')
     ($headers+[Environment]::NewLine+$imports) | Set-Content -LiteralPath $file -Encoding UTF8
@@ -146,4 +155,13 @@ foreach($spec in @(
   Get-FileHash (Join-Path $package 'mics-core.exe'),(Join-Path $package 'mics-settings.exe') -Algorithm SHA256 | Format-Table -AutoSize
   Compress-Archive -Path (Join-Path $package '*') -DestinationPath ($package+'.zip') -Force
 }
+$checkLines=@()
+foreach($zipName in @('MICS-native-win7-x86.zip','MICS-native-win7-x64.zip')){
+  $zip=Get-Item (Join-Path dist $zipName)
+  $hash=(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  $checkLines+=($hash+'  '+$zipName)
+  Write-Host ("ZIP "+$zipName+" bytes="+$zip.Length+" SHA256="+$hash)
+}
+$checkLines | Set-Content -LiteralPath (Join-Path dist 'SHA256SUMS.txt') -Encoding ascii
+git diff --exit-code HEAD; Check-Exit 'Tracked source changed during verification build'
 Write-Host ("Candidate builds verified on Windows runner mode: "+$RunnerMode+". Real Windows 7 SP1 x86/x64 runtime verification still required.")

@@ -32,8 +32,10 @@ test('candidate packaging is native, dual-architecture and no release',()=>{
  const cargo=source('Cargo.toml');
  assert.deepEqual([...cargo.matchAll(/\[\[bin\]\]\nname = "([^"]+)"/g)].map(m=>m[1]),['mics-settings','mics-core']);
  assert.doesNotMatch(cargo,/tauri|webview2/i);
- assert.match(workflow,/MICS-native-win7-x86-verify-candidate/);
- assert.match(workflow,/MICS-native-win7-x64-verify-candidate/);
+ assert.match(script,/MICS-native-win7-x86\.zip/);
+ assert.match(script,/MICS-native-win7-x64\.zip/);
+ assert.doesNotMatch(workflow,/upload-artifact/);
+ assert.match(script,/SHA256SUMS\.txt/);
  assert.match(script,/i686-win7-windows-msvc/);
  assert.match(script,/x86_64-win7-windows-msvc/);
  assert.match(script,/-Z build-std=std,panic_abort --locked --release/);
@@ -70,4 +72,46 @@ test('only the disposable hosted VM may install pinned build tools',()=>{
  assert.match(script,/Windows SDK x86\/x64 headers or static CRT libraries missing/);
  assert.match(script,/Node 22 required/);
  assert.doesNotMatch(script,/danger_accept_invalid_certs|--insecure/i);
+});
+
+test('Windows PowerShell version check avoids quote-stripped node -p expression',()=>{
+ assert.match(script,/\$nodeVersion=\(node --version\)\.Trim/);
+ assert.doesNotMatch(script,/\$nodeMajor=node -p/);
+});
+test('release build must be hosted on official main workflow at exact SHA',()=>{
+ assert.match(script,/\[switch\]\$ReleaseMode/);
+ assert.match(script,/if\(\$ReleaseMode\)/);
+ assert.match(script,/release-native\.yml@refs\/heads\/main/);
+ assert.match(script,/\$env:GITHUB_SHA -cne \$env:MICS_RELEASE_SHA/);
+ assert.match(script,/\$checkedOut -cne \$env:MICS_RELEASE_SHA/);
+ assert.match(script,/Verify requires the trusted development branch/);
+ assert.match(script,/SHA256SUMS\.txt/);
+ assert.match(script,/git diff --exit-code HEAD/);
+ assert.doesNotMatch(script,/GH_TOKEN|gh release create|upload-artifact/);
+});
+
+test('owner-only release proves normal exact verified merge before direct publication',()=>{
+ const release=source('.github/workflows/release-native.yml');
+ assert.match(release,/^on:\n  workflow_dispatch:$/m);
+ assert.doesNotMatch(release,/^  (?:push|pull_request|pull_request_target|workflow_run):/m);
+ assert.match(release,/github\.repository == 'maedandori2\/mics'/);
+ assert.match(release,/github\.actor == 'maedandori2'/);
+ assert.match(release,/github\.triggering_actor == 'maedandori2'/);
+ assert.match(release,/github\.ref == 'refs\/heads\/main'/);
+ assert.match(release,/github\.sha == inputs\.expected_sha/);
+ assert.match(release,/run\.head_sha -cne \$env:VERIFIED_HEAD/);
+ assert.match(release,/run\.conclusion -ne 'success'/);
+ assert.match(release,/\.github\/workflows\/verify-native\.yml/);
+ assert.match(release,/labels -contains 'windows-2025'/);
+ assert.match(release,/merged\.parents\.sha/);
+ assert.match(release,/merged\.tree\.sha -cne \$head\.tree\.sha/);
+ assert.match(release,/needs: gate/);
+ assert.match(release,/persist-credentials: false/);
+ assert.match(release,/verify-native\.ps1 -RunnerMode hosted -ReleaseMode/);
+ assert.match(release,/Release tag already exists/);
+ assert.match(release,/Release already exists/);
+ assert.match(release,/gh api --method POST/);
+ assert.match(release,/gh release create \$tag .* --verify-tag --prerelease --latest=false/);
+ assert.match(release,/SHA256SUMS\.txt/);
+ assert.doesNotMatch(release,/upload-artifact|download-artifact|windows-latest|secrets\./);
 });

@@ -56,24 +56,3 @@ jobs:
       - name: Verify and build candidates
         shell: powershell
         run: ./scripts/verify-native.ps1 -RunnerMode $env:MICS_RUNNER_MODE
-      - name: x86 verification candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: MICS-native-win7-x86-verify-candidate
-          path: dist/MICS-native-win7-x86.zip
-          if-no-files-found: error
-          retention-days: 7
-      - name: x64 verification candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: MICS-native-win7-x64-verify-candidate
-          path: dist/MICS-native-win7-x64.zip
-          if-no-files-found: error
-          retention-days: 7
-      - name: PE import audit
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: MICS-native-win7-import-audit
-          path: dist/*-imports.txt
-          if-no-files-found: error
-          retention-days: 7
