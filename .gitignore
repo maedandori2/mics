@@ -1,0 +1,12 @@
+/target/
+/dist/
+/local-vue/node_modules/
+/local-vue/original/
+/www/vue-v*/
+/data/
+mics.ini
+*.log
+.env
+/credentials*
+*.dpapi
+*.ini.bak

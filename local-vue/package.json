@@ -1,0 +1,13 @@
+{
+  "name": "mics-only-original-vanilla-template",
+  "private": true,
+  "version": "0.2.94",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build-vanilla.mjs && node scripts/verify-native-render.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "tailwindcss": "^3.4.17"
+  }
+}
