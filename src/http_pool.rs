@@ -48,6 +48,9 @@ mod tests {
                     Err(e) => panic!("accept failed: {e}"),
                 };
                 accepts += 1;
+                // On Winsock, accept inherits the nonblocking listener mode.
+                // A keep-alive request must not be mistaken for a closed socket.
+                socket.set_nonblocking(false).unwrap();
                 socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 socket.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut stream = BufReader::new(socket);
@@ -56,7 +59,6 @@ mod tests {
                     match stream.read_line(&mut first) {
                         Ok(0) => break, // a fresh agent closed its previous socket
                         Ok(_) => {}
-                        Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => break,
                         Err(e) => panic!("HTTP fixture read: {e}"),
                     }
                     let mut content_length = 0usize;
@@ -138,7 +140,9 @@ mod tests {
                     Err(e)=>panic!("accept failed: {e}"),
                 }
             };
+            socket.set_nonblocking(false).unwrap();
             socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            socket.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut stream=BufReader::new(socket);
             // Warm and return the TCP connection to the agent pool.
             let mut line=String::new();

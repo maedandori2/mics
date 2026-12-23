@@ -141,3 +141,12 @@ process.versions.node.split(.)[0]. Replaced it with parsing node --version
 using a quote-safe Node 22 version regex. Toolchain and x86/x64 SDK preflight
 had already passed in that run. Hosted validation is not physical Win7 SP1.
 Do not deploy to the factory or replace the stable agent on this evidence.
+
+Known CI failure 51335379474: host HTTP pool fixture counted 6 pooled TCP
+accepts instead of 1, despite 67/68 Core tests passing. Winsock accept inherits
+nonblocking mode from the listener; the fixture treated WouldBlock as a closed
+connection and dropped the peer. Set accepted fixture sockets to blocking mode
+with bounded deadlines; fail explicitly on read errors rather than hiding fixture
+failures. Production HTTP pool, TLS, request count and strict 1-TCP/6-request
+assertion remain unchanged. The subsequent Windows Verify must confirm the fix.
+Reference: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-accept
